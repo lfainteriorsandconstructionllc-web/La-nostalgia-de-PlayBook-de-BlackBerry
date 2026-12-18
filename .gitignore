@@ -1,0 +1,21 @@
+# Android / Gradle build outputs
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# Keystores & secrets
+*.jks
+*.keystore
+*.env
+
+# Keep Gradle Wrapper JAR
+!gradle/wrapper/gradle-wrapper.jar
