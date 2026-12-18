@@ -889,6 +889,10 @@ fun PlayBookShellHost(
                         onCloseFolder = { openFolderName = null },
                         onOpenCard = ::openCard,
                         onCloseCard = ::closeCard,
+                        onCloseAllCards = {
+                            openCards = emptyList()
+                            persistExternalCardKeys(emptyList())
+                        },
                         onRestoreWorkspace = {
                             openCards = defaultPlayBookOpenCards()
                             persistExternalCardKeys(openCards)
@@ -905,6 +909,7 @@ fun PlayBookShellHost(
                         onSearchQueryChange = { searchQuery = it },
                         onLaunchApp = ::launchBuiltInApp,
                         onLaunchDeviceApp = ::launchExternalDeviceApp,
+                        onOpenSettings = ::toggleSettingsAnimated,
                         onRefreshDeviceApps = {
                             coroutineScope.launch {
                                 PlayBookInstalledAppsStore.loadIfNeeded(context, forceRefresh = true)
@@ -1014,6 +1019,7 @@ fun PlayBookShellHost(
                     else -> null
                 },
                 onRotationToggle = ::toggleQuickRotate90,
+                onClockClick = { launchBuiltInApp(PlayBookAppId.CLOCK) },
                 onSettingsClick = ::toggleSettingsAnimated,
                 onSettingsDragDelta = ::dragSettingsBy,
                 onSettingsDragEnd = ::settleSettings,
@@ -1091,12 +1097,14 @@ private fun PlayBookHomeDesktop(
     onCloseFolder: () -> Unit,
     onOpenCard: (PlayBookOpenCard) -> Unit,
     onCloseCard: (String) -> Unit,
+    onCloseAllCards: () -> Unit,
     onRestoreWorkspace: () -> Unit,
     onOpenGoogleDiscover: () -> Unit,
     onCategorySelected: (PlayBookTrayCategory) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onLaunchApp: (PlayBookAppId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onOpenSettings: () -> Unit,
     onRefreshDeviceApps: () -> Unit,
     onDefaultLauncherChanged: () -> Unit,
     modifier: Modifier = Modifier
@@ -1190,6 +1198,7 @@ private fun PlayBookHomeDesktop(
             zoomProgress = zoomProgressProvider(),
             onOpenCard = onOpenCard,
             onCloseCard = onCloseCard,
+            onCloseAllCards = onCloseAllCards,
             onRestoreWorkspace = onRestoreWorkspace,
             onOpenGoogleDiscover = onOpenGoogleDiscover,
             modifier = Modifier
@@ -1257,6 +1266,7 @@ private fun PlayBookHomeDesktop(
                 onSearchQueryChange = onSearchQueryChange,
                 onLaunchApp = onLaunchApp,
                 onLaunchDeviceApp = onLaunchDeviceApp,
+                onOpenSettings = onOpenSettings,
                 onRefreshDeviceApps = onRefreshDeviceApps,
                 onDefaultLauncherChanged = onDefaultLauncherChanged,
                 modifier = Modifier

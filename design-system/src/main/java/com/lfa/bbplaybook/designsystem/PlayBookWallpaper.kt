@@ -1,6 +1,6 @@
 package com.lfa.bbplaybook.designsystem
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -30,35 +32,35 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 enum class PlayBookWallpaperStyle(val label: String) {
-    CARBON_FIBER("Carbon Fiber"),
+    CARBON_FIBER("Carbon Chrome"),
+    BBOS_MEDALLION("BBOS Medallion"),
     CLASSIC_BLUE("Classic Blue"),
     AURORA_TEAL("Aurora Teal"),
     DEEP_COBALT("Deep Cobalt")
 }
 
 object PlayBookWallpaperState {
-    var activeStyle by mutableStateOf(PlayBookWallpaperStyle.CARBON_FIBER)
+    var activeStyle by mutableStateOf(PlayBookWallpaperStyle.BBOS_MEDALLION)
 }
 
 /**
  * Clean-room procedural recreation of BlackBerry PlayBook wallpapers,
  * pre-baked ONCE per (style, size) into a single GPU texture via drawWithCache
- * so every frame is a single <0.4ms opaque texture blit instead of 19MP of procedural shaders.
+ * so every frame is a single <0.4ms texture blit even underneath translucent smoked-glass panels.
  */
 @Composable
 fun PlayBookStockWallpaper(
     style: PlayBookWallpaperStyle = PlayBookWallpaperState.activeStyle,
     modifier: Modifier = Modifier
 ) {
-    androidx.compose.foundation.layout.Box(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
             .drawWithCache {
                 val fullW = size.width.toInt().coerceAtLeast(1)
                 val fullH = size.height.toInt().coerceAtLeast(1)
-                // Bake at 1:1 up to 1280px or 0.65x on 2560px displays for crisp carbon weave + minimal VRAM
-                val scale = if (maxOf(fullW, fullH) > 1600) 0.65f else 1f
+                val scale = if (maxOf(fullW, fullH) > 1600) 0.72f else 1f
                 val bakeW = (fullW * scale).toInt().coerceAtLeast(1)
                 val bakeH = (fullH * scale).toInt().coerceAtLeast(1)
                 val baked = ImageBitmap(bakeW, bakeH)
@@ -70,10 +72,10 @@ fun PlayBookStockWallpaper(
                     canvas = bakeCanvas,
                     size = Size(bakeW.toFloat(), bakeH.toFloat())
                 ) {
-                    if (style == PlayBookWallpaperStyle.CARBON_FIBER) {
-                        drawCarbonFiberMedallion()
-                    } else {
-                        drawColorWaveWallpaper(style)
+                    when (style) {
+                        PlayBookWallpaperStyle.CARBON_FIBER -> drawCarbonFiberMedallion(withCrest = false)
+                        PlayBookWallpaperStyle.BBOS_MEDALLION -> drawCarbonFiberMedallion(withCrest = true)
+                        else -> drawColorWaveWallpaper(style)
                     }
                 }
                 val dst = IntSize(fullW, fullH)
@@ -81,7 +83,7 @@ fun PlayBookStockWallpaper(
                     drawImage(
                         image = baked,
                         dstSize = dst,
-                        filterQuality = FilterQuality.Low
+                        filterQuality = FilterQuality.Medium
                     )
                 }
             }
@@ -111,13 +113,13 @@ private fun DrawScope.drawColorWaveWallpaper(style: PlayBookWallpaperStyle) {
             Color(0xFF0A2044),
             Color(0xFF040914)
         )
-        PlayBookWallpaperStyle.CARBON_FIBER -> listOf(Color(0xFF0C0E11), Color(0xFF181B20))
+        else -> listOf(Color(0xFF0C0E11), Color(0xFF181B20))
     }
     val bloomColor = when (style) {
         PlayBookWallpaperStyle.CLASSIC_BLUE -> Color(0x8838C8FF)
         PlayBookWallpaperStyle.AURORA_TEAL -> Color(0x882EF2DC)
         PlayBookWallpaperStyle.DEEP_COBALT -> Color(0x773688FF)
-        PlayBookWallpaperStyle.CARBON_FIBER -> Color(0x33FFFFFF)
+        else -> Color(0x33FFFFFF)
     }
 
     val w = size.width
@@ -208,138 +210,235 @@ private fun DrawScope.drawColorWaveWallpaper(style: PlayBookWallpaperStyle) {
     )
 }
 
-private fun DrawScope.drawCarbonFiberMedallion() {
-    val tileSize = 12
+private fun DrawScope.drawCarbonFiberMedallion(withCrest: Boolean) {
+    // High-contrast 2x2 diagonal twill carbon-fiber weave matching 01 & 04 real PlayBook photos
+    val tileSize = 10
     val bmp = ImageBitmap(tileSize, tileSize)
     val c = ComposeCanvas(bmp)
-    val lightPaint = Paint().apply { color = Color.White.copy(alpha = 0.085f) }
-    val darkPaint = Paint().apply { color = Color.Black.copy(alpha = 0.45f) }
+    val glintPaint = Paint().apply { color = Color.White.copy(alpha = 0.145f) }
+    val midPaint = Paint().apply { color = Color(0xFF9AA4B2).copy(alpha = 0.08f) }
+    val trenchPaint = Paint().apply { color = Color.Black.copy(alpha = 0.62f) }
 
-    c.drawRect(0f, 0f, 5f, 4f, lightPaint)
-    c.drawRect(2f, 3f, 7f, 6f, darkPaint)
-    c.drawRect(6f, 6f, 11f, 10f, lightPaint)
-    c.drawRect(8f, 9f, 12f, 12f, darkPaint)
-    c.drawRect(6f, 0f, 10f, 2f, darkPaint)
-    c.drawRect(0f, 6f, 4f, 8f, darkPaint)
+    c.drawRect(0f, 0f, 4f, 4f, glintPaint)
+    c.drawRect(1f, 4f, 5f, 6f, trenchPaint)
+    c.drawRect(5f, 5f, 9f, 9f, glintPaint)
+    c.drawRect(6f, 9f, 10f, 10f, trenchPaint)
+    c.drawRect(5f, 0f, 9f, 3f, midPaint)
+    c.drawRect(0f, 6f, 4f, 9f, midPaint)
 
     val carbonBrush = ShaderBrush(ImageShader(bmp, TileMode.Repeated, TileMode.Repeated))
     val w = size.width
     val h = size.height
 
-    drawRect(color = Color(0xFF0A0B0E))
+    drawRect(color = Color(0xFF08090C))
 
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF424750),
-                Color(0xFF282C33),
-                Color(0xFF14171C),
-                Color(0xFF08090C)
-            ),
-            center = Offset(w * 0.50f, h * 0.44f),
-            radius = w * 0.68f
-        ),
-        radius = w * 0.68f,
-        center = Offset(w * 0.50f, h * 0.44f)
-    )
-
-    drawRect(brush = carbonBrush)
-
+    // Illuminated radial spotlight halo behind the medallion (so carbon weave gleams behind smoked glass!)
     val cx = w * 0.50f
-    val cy = h * 0.50f
-    val outerR = minOf(w, h) * 0.37f
-
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent),
-            center = Offset(cx, cy + outerR * 0.06f),
-            radius = outerR * 1.16f
-        ),
-        radius = outerR * 1.16f,
-        center = Offset(cx, cy + outerR * 0.06f)
-    )
+    val cy = h * 0.48f
+    val outerR = minOf(w, h) * 0.31f
 
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color(0xAA1F242D),
-                Color(0xCC0D1015),
-                Color(0xE6050608)
+                Color(0xFF68717E),
+                Color(0xFF3E444E),
+                Color(0xFF1F232A),
+                Color(0xFF0E1014),
+                Color(0xFF060709)
             ),
-            center = Offset(cx, cy - outerR * 0.18f),
-            radius = outerR
+            center = Offset(cx, cy),
+            radius = maxOf(w, h) * 0.58f
         ),
-        radius = outerR,
+        radius = maxOf(w, h) * 0.65f,
         center = Offset(cx, cy)
     )
 
-    val pipW = outerR * 0.18f
-    val pipH = outerR * 0.11f
+    // Overlay crisp carbon twill weave across entire desktop
+    drawRect(brush = carbonBrush)
+
+    // Bright ambient silver halo immediately around the chrome ring
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.28f),
+                Color(0xFFB5C0CE).copy(alpha = 0.12f),
+                Color.Transparent
+            ),
+            center = Offset(cx, cy),
+            radius = outerR * 1.38f
+        ),
+        radius = outerR * 1.38f,
+        center = Offset(cx, cy)
+    )
+
+    // Deep drop shadow cast onto carbon fiber by the raised chrome medallion
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.35f), Color.Transparent),
+            center = Offset(cx, cy + outerR * 0.08f),
+            radius = outerR * 1.18f
+        ),
+        radius = outerR * 1.18f,
+        center = Offset(cx, cy + outerR * 0.08f)
+    )
+
+    // Inner convex smoked-glass dome body (illuminated upper hemisphere, deep obsidian lower base)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF5D6674),
+                Color(0xFF2B3039),
+                Color(0xFF13161C),
+                Color(0xFF090B0E)
+            ),
+            center = Offset(cx - outerR * 0.10f, cy - outerR * 0.36f),
+            radius = outerR * 1.24f
+        ),
+        radius = outerR * 0.94f,
+        center = Offset(cx, cy)
+    )
+    // Subtle carbon texture subtly visible inside the glass dome
+    drawCircle(
+        brush = carbonBrush,
+        radius = outerR * 0.92f,
+        center = Offset(cx, cy),
+        alpha = 0.36f
+    )
+
+    // Embossed berry/7-pip contour inside glass dome
+    val pipW = outerR * 0.22f
+    val pipH = outerR * 0.135f
     val pipCoords = listOf(
-        Offset(-0.34f, -0.22f), Offset(-0.38f, 0.04f),
-        Offset(-0.04f, -0.26f), Offset(-0.08f, 0.00f), Offset(-0.12f, 0.26f),
-        Offset(0.26f, -0.09f), Offset(0.22f, 0.17f)
+        Offset(-0.36f, -0.20f), Offset(-0.40f, 0.08f),
+        Offset(-0.04f, -0.32f), Offset(-0.08f, -0.04f), Offset(-0.12f, 0.24f),
+        Offset(0.28f, -0.14f), Offset(0.24f, 0.14f)
     )
     pipCoords.forEach { (fx, fy) ->
+        val px = cx + outerR * fx - pipW / 2f
+        val py = cy + outerR * fy - pipH / 2f
         drawOval(
-            color = Color(0xFF93A8C4).copy(alpha = 0.16f),
-            topLeft = Offset(cx + outerR * fx - pipW / 2f, cy + outerR * fy - pipH / 2f),
+            color = Color.White.copy(alpha = if (withCrest) 0.16f else 0.24f),
+            topLeft = Offset(px, py),
+            size = Size(pipW, pipH),
+            style = Stroke(width = 2.dp.toPx())
+        )
+        drawOval(
+            color = Color(0xFFB4C4D8).copy(alpha = if (withCrest) 0.08f else 0.15f),
+            topLeft = Offset(px, py),
             size = Size(pipW, pipH)
         )
     }
 
+    if (withCrest) {
+        // Clean-room sculpted metallic silver + crimson dynamic crest strokes inspired by PlayBook Tablet OS era
+        val accentRing = Path().apply {
+            moveTo(cx - outerR * 0.56f, cy + outerR * 0.18f)
+            cubicTo(
+                cx - outerR * 0.22f, cy - outerR * 0.26f,
+                cx + outerR * 0.18f, cy - outerR * 0.26f,
+                cx + outerR * 0.58f, cy - outerR * 0.08f
+            )
+        }
+        drawPath(
+            path = accentRing,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color(0xFFE8EEF5).copy(alpha = 0.72f),
+                    Color(0xFFFFFFFF).copy(alpha = 0.85f),
+                    Color(0xFFE02424).copy(alpha = 0.88f)
+                )
+            ),
+            style = Stroke(width = (outerR * 0.055f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Subtle lower red reflection accent inside the dome
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFD61F1F).copy(alpha = 0.24f), Color.Transparent),
+                center = Offset(cx + outerR * 0.28f, cy + outerR * 0.04f),
+                radius = outerR * 0.48f
+            ),
+            radius = outerR * 0.48f,
+            center = Offset(cx + outerR * 0.28f, cy + outerR * 0.04f)
+        )
+    }
+
+    // Glossy convex glass dome reflection crescent across upper hemisphere
     val glassArc = Path().apply {
-        moveTo(cx - outerR * 0.86f, cy - outerR * 0.14f)
+        moveTo(cx - outerR * 0.85f, cy - outerR * 0.10f)
         cubicTo(
-            cx - outerR * 0.55f, cy - outerR * 0.94f,
-            cx + outerR * 0.55f, cy - outerR * 0.94f,
-            cx + outerR * 0.86f, cy - outerR * 0.14f
+            cx - outerR * 0.58f, cy - outerR * 0.94f,
+            cx + outerR * 0.58f, cy - outerR * 0.94f,
+            cx + outerR * 0.85f, cy - outerR * 0.10f
         )
         cubicTo(
-            cx + outerR * 0.36f, cy - outerR * 0.42f,
-            cx - outerR * 0.36f, cy - outerR * 0.42f,
-            cx - outerR * 0.86f, cy - outerR * 0.14f
+            cx + outerR * 0.36f, cy - outerR * 0.38f,
+            cx - outerR * 0.36f, cy - outerR * 0.38f,
+            cx - outerR * 0.85f, cy - outerR * 0.10f
         )
         close()
     }
     drawPath(
         path = glassArc,
         brush = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.02f)),
-            startY = cy - outerR,
-            endY = cy
+            colors = listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.03f)),
+            startY = cy - outerR * 0.92f,
+            endY = cy - outerR * 0.05f
         )
     )
 
+    // Lower hemisphere subtle bounce highlight
+    drawArc(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))
+        ),
+        startAngle = 25f,
+        sweepAngle = 130f,
+        useCenter = false,
+        topLeft = Offset(cx - outerR * 0.86f, cy - outerR * 0.86f),
+        size = Size(outerR * 1.72f, outerR * 1.72f),
+        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+    )
+
+    // Multi-ring machined bright chrome outer bezel (1:1 with 01 & 04 real photos!)
     drawCircle(
         brush = Brush.linearGradient(
             colors = listOf(
-                Color(0xFFDFE5EC),
-                Color(0xFF6B7380),
-                Color(0xFF232830),
-                Color(0xFFB5BECB)
+                Color(0xFFFFFFFF),
+                Color(0xFFBDC6D2),
+                Color(0xFF333942),
+                Color(0xFFF2F6FA),
+                Color(0xFF565E6B)
             ),
             start = Offset(cx - outerR, cy - outerR),
             end = Offset(cx + outerR, cy + outerR)
         ),
         radius = outerR,
         center = Offset(cx, cy),
-        style = Stroke(width = 3.dp.toPx())
+        style = Stroke(width = (outerR * 0.065f).coerceAtLeast(5.dp.toPx()))
     )
+    // Recessed dark precision groove inside chrome ring
     drawCircle(
-        color = Color.White.copy(alpha = 0.42f),
-        radius = outerR - 2.dp.toPx(),
+        color = Color(0xFF101318),
+        radius = outerR - (outerR * 0.036f),
         center = Offset(cx, cy),
-        style = Stroke(width = 1.dp.toPx())
+        style = Stroke(width = 2.dp.toPx())
+    )
+    // Inner bright specular chrome lip
+    drawCircle(
+        color = Color.White.copy(alpha = 0.78f),
+        radius = outerR - (outerR * 0.055f),
+        center = Offset(cx, cy),
+        style = Stroke(width = 1.3.dp.toPx())
     )
 
+    // Gentle edge vignette so top status bar and bottom dock blend seamlessly
     drawRect(
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0x80040507),
+                Color(0x66040507),
                 Color.Transparent,
                 Color.Transparent,
-                Color(0x99040507)
+                Color(0x7A040507)
             )
         )
     )

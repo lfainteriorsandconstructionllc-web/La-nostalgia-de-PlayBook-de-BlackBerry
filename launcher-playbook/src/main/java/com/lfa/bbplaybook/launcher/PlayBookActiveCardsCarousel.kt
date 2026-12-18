@@ -150,6 +150,7 @@ internal fun PlayBookActiveCardsCarousel(
     zoomProgress: Float = 0f,
     onOpenCard: (PlayBookOpenCard) -> Unit,
     onCloseCard: (String) -> Unit,
+    onCloseAllCards: () -> Unit = {},
     onRestoreWorkspace: () -> Unit,
     onOpenGoogleDiscover: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -287,6 +288,26 @@ internal fun PlayBookActiveCardsCarousel(
                                         }
                                     )
                             )
+                        }
+
+                        if (openCards.size >= 2) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x881A2029))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onCloseAllCards)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "✕ Cerrar (${openCards.size})",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFDCE4EE)
+                                )
+                            }
                         }
                     }
                 }
@@ -527,7 +548,7 @@ private fun PlayBookActiveCardItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.White.copy(alpha = 0.28f))
             )
             Box(
                 modifier = Modifier
@@ -536,8 +557,8 @@ private fun PlayBookActiveCardItem(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x9C2B3038),
-                                Color(0xA61E2228)
+                                Color(0x8C363D49),
+                                Color(0xA41B1F27)
                             )
                         )
                     )
@@ -561,7 +582,7 @@ private fun PlayBookActiveCardItem(
                 Text(
                     text = card.summaryTitle,
                     fontSize = if (compactStage) 12.sp else 14.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -590,11 +611,21 @@ private fun PlayBookActiveCardItem(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Cerrar ${card.summaryTitle}",
-                        tint = Color.White.copy(alpha = 0.82f),
+                        tint = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
+        }
+
+        if (!compactStage) {
+            PlayBookCardReflectionStrip(
+                appId = card.appId ?: PlayBookAppId.BROWSER,
+                isCentered = isCentered,
+                modifier = Modifier
+                    .width(cardWidth * 0.985f)
+                    .height(14.dp)
+            )
         }
     }
 }

@@ -1,5 +1,10 @@
 package com.lfa.bbplaybook.designsystem
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,14 +46,17 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -101,6 +109,7 @@ fun PlayBookStatusBar(
     activeTitle: String,
     rotationLocked: Boolean = true,
     onHomeClick: (() -> Unit)? = null,
+    onClockClick: (() -> Unit)? = null,
     onRotationToggle: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
     onSettingsDragDelta: ((Float) -> Unit)? = null,
@@ -109,9 +118,35 @@ fun PlayBookStatusBar(
     notificationCount: Int = 537,
     onNotificationsClick: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var timeMain by remember { mutableStateOf("11:25") }
     var timePeriod by remember { mutableStateOf("a.m.") }
     var dateText by remember { mutableStateOf("Jue 17 de dic de 2026") }
+    var batteryFraction by remember { mutableFloatStateOf(0.88f) }
+    var isCharging by remember { mutableStateOf(true) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent == null) return
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 88)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                batteryFraction = (level.toFloat() / scale.toFloat()).coerceIn(0.05f, 1f)
+                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL ||
+                    plugged != 0
+            }
+        }
+        runCatching {
+            val sticky = context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (sticky != null) receiver.onReceive(context, sticky)
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val esLocale = Locale("es", "ES")
@@ -178,9 +213,9 @@ fun PlayBookStatusBar(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xE81C1F24),
-                            Color(0xEB111317),
-                            Color(0xF0090A0D)
+                            Color(0xC8262B33),
+                            Color(0xD615181E),
+                            Color(0xE00A0C0F)
                         )
                     )
                 )
@@ -281,7 +316,11 @@ fun PlayBookStatusBar(
 
             // Center: Two-line PlayBook bold clock ("11:25 a.m.") + Spanish date ("Jue 17 de dic de 2026")
             Column(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (onClockClick != null) Modifier.clickable(onClick = onClockClick) else Modifier)
+                    .padding(horizontal = 10.dp, vertical = 1.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -392,64 +431,82 @@ fun PlayBookStatusBar(
                     modifier = Modifier.size(18.dp)
                 )
 
-                // Horizontal PlayBook battery with orange charging fill (#E86A33) + white plug glyph
-                Canvas(modifier = Modifier.size(width = 28.dp, height = 15.dp)) {
-                    val bodyW = size.width - 3.dp.toPx()
-                    val bodyH = size.height - 2.dp.toPx()
-                    val topY = 1.dp.toPx()
-                    val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                // Live Horizontal PlayBook battery: orange + plug when charging, cyan/green/crimson proportional fill on battery
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable { onSettingsClick?.invoke() }
+                ) {
+                    Text(
+                        text = "${(batteryFraction * 100f).toInt()}%",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFDCE3EC)
+                    )
+                    Canvas(modifier = Modifier.size(width = 28.dp, height = 15.dp)) {
+                        val bodyW = size.width - 3.dp.toPx()
+                        val bodyH = size.height - 2.dp.toPx()
+                        val topY = 1.dp.toPx()
+                        val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                        val fillColors = when {
+                            isCharging -> listOf(Color(0xFFF58248), Color(0xFFE86A33), Color(0xFFC4511E))
+                            batteryFraction <= 0.18f -> listOf(Color(0xFFF25454), Color(0xFFD93030), Color(0xFFA81D1D))
+                            else -> listOf(Color(0xFF4CD6FF), Color(0xFF00A8E8), Color(0xFF0077B5))
+                        }
+                        val rimStrokeColor = when {
+                            isCharging -> Color(0xFFF0783E)
+                            batteryFraction <= 0.18f -> Color(0xFFF25454)
+                            else -> Color(0xFFDCE4EE)
+                        }
 
-                    // Orange charging fill inside battery body
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFFF27D44), Color(0xFFE86A33), Color(0xFFC4511E))
-                        ),
-                        topLeft = Offset(1.5.dp.toPx(), topY + 1.5.dp.toPx()),
-                        size = Size((bodyW - 3.dp.toPx()) * 0.88f, bodyH - 3.dp.toPx()),
-                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-                    )
-                    // Crisp orange/white outer outline
-                    drawRoundRect(
-                        color = Color(0xFFF0783E),
-                        topLeft = Offset(0.5.dp.toPx(), topY),
-                        size = Size(bodyW, bodyH),
-                        cornerRadius = radius,
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-                    // Battery positive terminal nub on right
-                    drawRoundRect(
-                        color = Color(0xFFF0783E),
-                        topLeft = Offset(bodyW + 1.dp.toPx(), size.height * 0.30f),
-                        size = Size(2.2.dp.toPx(), size.height * 0.40f),
-                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-                    )
-                    // Tiny centered white plug glyph
-                    val cx = bodyW * 0.48f
-                    val cy = size.height * 0.50f
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(cx - 2.5.dp.toPx(), cy - 2.dp.toPx()),
-                        size = Size(4.dp.toPx(), 4.dp.toPx()),
-                        cornerRadius = CornerRadius(0.8.dp.toPx(), 0.8.dp.toPx())
-                    )
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(cx + 1.5.dp.toPx(), cy - 1.2.dp.toPx()),
-                        end = Offset(cx + 3.5.dp.toPx(), cy - 1.2.dp.toPx()),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(cx + 1.5.dp.toPx(), cy + 1.2.dp.toPx()),
-                        end = Offset(cx + 3.5.dp.toPx(), cy + 1.2.dp.toPx()),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                    drawLine(
-                        color = Color.White,
-                        start = Offset(cx - 5.dp.toPx(), cy),
-                        end = Offset(cx - 2.5.dp.toPx(), cy),
-                        strokeWidth = 1.1.dp.toPx()
-                    )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(colors = fillColors),
+                            topLeft = Offset(1.5.dp.toPx(), topY + 1.5.dp.toPx()),
+                            size = Size((bodyW - 3.dp.toPx()) * batteryFraction.coerceIn(0.10f, 1f), bodyH - 3.dp.toPx()),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = rimStrokeColor,
+                            topLeft = Offset(0.5.dp.toPx(), topY),
+                            size = Size(bodyW, bodyH),
+                            cornerRadius = radius,
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = rimStrokeColor,
+                            topLeft = Offset(bodyW + 1.dp.toPx(), size.height * 0.30f),
+                            size = Size(2.2.dp.toPx(), size.height * 0.40f),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
+                        if (isCharging) {
+                            val cx = bodyW * 0.48f
+                            val cy = size.height * 0.50f
+                            drawRoundRect(
+                                color = Color.White,
+                                topLeft = Offset(cx - 2.5.dp.toPx(), cy - 2.dp.toPx()),
+                                size = Size(4.dp.toPx(), 4.dp.toPx()),
+                                cornerRadius = CornerRadius(0.8.dp.toPx(), 0.8.dp.toPx())
+                            )
+                            drawLine(
+                                color = Color.White,
+                                start = Offset(cx + 1.5.dp.toPx(), cy - 1.2.dp.toPx()),
+                                end = Offset(cx + 3.5.dp.toPx(), cy - 1.2.dp.toPx()),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            drawLine(
+                                color = Color.White,
+                                start = Offset(cx + 1.5.dp.toPx(), cy + 1.2.dp.toPx()),
+                                end = Offset(cx + 3.5.dp.toPx(), cy + 1.2.dp.toPx()),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            drawLine(
+                                color = Color.White,
+                                start = Offset(cx - 5.dp.toPx(), cy),
+                                end = Offset(cx - 2.5.dp.toPx(), cy),
+                                strokeWidth = 1.1.dp.toPx()
+                            )
+                        }
+                    }
                 }
 
                 Icon(

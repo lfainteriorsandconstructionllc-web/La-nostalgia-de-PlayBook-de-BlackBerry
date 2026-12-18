@@ -1342,6 +1342,7 @@ private fun PlayBookWallpaperSelectorLightRow(
             val selected = style == activeStyle
             val swatchColors = when (style) {
                 PlayBookWallpaperStyle.CARBON_FIBER -> listOf(Color(0xFF0A0B0E), Color(0xFF343840), Color(0xFF14171C))
+                PlayBookWallpaperStyle.BBOS_MEDALLION -> listOf(Color(0xFF0C0E12), Color(0xFF6B7380), Color(0xFFD62020))
                 PlayBookWallpaperStyle.CLASSIC_BLUE -> listOf(Color(0xFF072347), Color(0xFF1572B6), Color(0xFF38C8FF))
                 PlayBookWallpaperStyle.AURORA_TEAL -> listOf(Color(0xFF04222B), Color(0xFF0E8899), Color(0xFF2EF2DC))
                 PlayBookWallpaperStyle.DEEP_COBALT -> listOf(Color(0xFF050D1E), Color(0xFF143C7A), Color(0xFF3688FF))

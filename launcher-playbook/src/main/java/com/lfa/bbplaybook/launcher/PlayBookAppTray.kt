@@ -1,5 +1,9 @@
 package com.lfa.bbplaybook.launcher
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -10,12 +14,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -47,11 +54,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,25 +73,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,48 +95,98 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lfa.bbplaybook.designsystem.PlayBookAppIcon
+import androidx.compose.ui.window.Dialog
 import com.lfa.bbplaybook.designsystem.PlayBookAppId
 import com.lfa.bbplaybook.designsystem.PlayBookBevelButton
 import com.lfa.bbplaybook.designsystem.PlayBookColors
 import com.lfa.bbplaybook.designsystem.PlayBookDefaultLauncherHelper
 import com.lfa.bbplaybook.designsystem.PlayBookDeviceApp
+import com.lfa.bbplaybook.designsystem.PlayBookNativeIcon
+import com.lfa.bbplaybook.designsystem.PlayBookNativeIconId
 import com.lfa.bbplaybook.designsystem.PlayBookTrayCategory
+import com.lfa.bbplaybook.designsystem.resolveNativePlayBookSkin
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private const val LAUNCHER_PREFS = "playbook_launcher_custom_prefs_v2"
+private const val KEY_FAVORITES = "favorite_keys"
+private const val KEY_DOCK_EXTRA = "dock_pinned_keys"
+private const val KEY_OFFICES_EXTRA = "offices_folder_keys"
+private const val KEY_BB_ICON_SKIN = "bb_icon_skin_enabled"
+
 private sealed class PlayBookLauncherEntry {
-    data object OfficesFolder : PlayBookLauncherEntry()
-    data class BuiltIn(val appId: PlayBookAppId) : PlayBookLauncherEntry()
-    data class Device(val app: PlayBookDeviceApp) : PlayBookLauncherEntry()
+    abstract val entryKey: String
+    abstract val displayTitle: String
+
+    data object OfficesFolder : PlayBookLauncherEntry() {
+        override val entryKey: String = "folder_offices"
+        override val displayTitle: String = "OFFICES"
+    }
+
+    data class NativeIcon(val iconId: PlayBookNativeIconId) : PlayBookLauncherEntry() {
+        override val entryKey: String = "native_${iconId.name}"
+        override val displayTitle: String = iconId.defaultTitle
+    }
+
+    data class Device(val app: PlayBookDeviceApp) : PlayBookLauncherEntry() {
+        override val entryKey: String = "dev_${app.packageName}/${app.activityName}"
+        override val displayTitle: String = app.label
+    }
 }
 
-private val DockPageOneEntries: List<PlayBookLauncherEntry> = listOf(
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.MEDIA),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.CLOCK),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.BROWSER),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.MESSAGES),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.CALENDAR),
+private val DefaultDockPage1: List<PlayBookLauncherEntry> = listOf(
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.VIDEO_CAMERA),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.BROWSER),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.BLACKBERRY_WORLD),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.MESSAGES),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.CALENDAR),
     PlayBookLauncherEntry.OfficesFolder
 )
 
-private val DockPageTwoBuiltIns: List<PlayBookLauncherEntry> = listOf(
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.NOTES),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.CALCULATOR),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.CONTACTS),
-    PlayBookLauncherEntry.BuiltIn(PlayBookAppId.FILES)
+private val DefaultDockPage2: List<PlayBookLauncherEntry> = listOf(
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.PICTURES),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.MUSIC),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.VIDEOS),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.CALCULATOR),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.NOTES),
+    PlayBookLauncherEntry.NativeIcon(PlayBookNativeIconId.CLOCK)
 )
 
-private val OfficesBuiltInApps = listOf(
-    PlayBookAppId.NOTES,
-    PlayBookAppId.CALCULATOR,
-    PlayBookAppId.MESSAGES,
-    PlayBookAppId.CALENDAR,
-    PlayBookAppId.CONTACTS,
-    PlayBookAppId.FILES
+private val OfficesNativeIcons = listOf(
+    PlayBookNativeIconId.NOTES,
+    PlayBookNativeIconId.CALCULATOR,
+    PlayBookNativeIconId.MESSAGES,
+    PlayBookNativeIconId.CALENDAR,
+    PlayBookNativeIconId.CONTACTS,
+    PlayBookNativeIconId.DOCS_TO_GO,
+    PlayBookNativeIconId.PRINT_TO_GO,
+    PlayBookNativeIconId.FILES
+)
+
+private val DefaultFavoriteKeys: Set<String> = setOf(
+    "native_BROWSER",
+    "native_MESSAGES",
+    "native_CALENDAR",
+    "native_CALCULATOR",
+    "native_NOTES",
+    "native_CLOCK",
+    "native_PICTURES",
+    "native_VIDEO_CAMERA",
+    "native_BLACKBERRY_WORLD"
+)
+
+private val IconLabelStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontSize = 11.5.sp,
+    fontWeight = FontWeight.SemiBold,
+    color = Color.White,
+    shadow = Shadow(
+        color = Color.Black.copy(alpha = 0.92f),
+        offset = Offset(0f, 1.4f),
+        blurRadius = 3.5f
+    )
 )
 
 internal val LocalTrayCollapsedFlag = compositionLocalOf { true }
@@ -155,21 +209,91 @@ internal fun PlayBookAppTray(
     onSearchQueryChange: (String) -> Unit,
     onLaunchApp: (PlayBookAppId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onRefreshDeviceApps: () -> Unit,
     onDefaultLauncherChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences(LAUNCHER_PREFS, Context.MODE_PRIVATE) }
+
+    var favoriteKeys by remember {
+        mutableStateOf(
+            prefs.getStringSet(KEY_FAVORITES, null)?.toSet() ?: DefaultFavoriteKeys
+        )
+    }
+    var dockExtraKeys by remember {
+        mutableStateOf(prefs.getStringSet(KEY_DOCK_EXTRA, emptySet())?.toSet().orEmpty())
+    }
+    var officesExtraKeys by remember {
+        mutableStateOf(prefs.getStringSet(KEY_OFFICES_EXTRA, emptySet())?.toSet().orEmpty())
+    }
+    var bbSkinEnabled by remember {
+        mutableStateOf(prefs.getBoolean(KEY_BB_ICON_SKIN, true))
+    }
+    var contextMenuEntry by remember { mutableStateOf<PlayBookLauncherEntry?>(null) }
+
+    fun toggleSetPref(prefKey: String, current: Set<String>, itemKey: String): Set<String> {
+        val next = if (itemKey in current) current - itemKey else current + itemKey
+        prefs.edit().putStringSet(prefKey, next).apply()
+        return next
+    }
+
+    fun toggleBbSkin() {
+        val next = !bbSkinEnabled
+        bbSkinEnabled = next
+        prefs.edit().putBoolean(KEY_BB_ICON_SKIN, next).apply()
+    }
+
+    fun executeNativeIcon(iconId: PlayBookNativeIconId) {
+        when (iconId) {
+            PlayBookNativeIconId.SETTINGS, PlayBookNativeIconId.BB_BRIDGE -> onOpenSettings()
+            PlayBookNativeIconId.VIDEO_CAMERA -> {
+                val camApp = deviceApps.firstOrNull {
+                    it.packageName.lowercase().contains("camera") ||
+                        it.label.equals("Cámara", ignoreCase = true) ||
+                        it.label.equals("Camera", ignoreCase = true)
+                }
+                if (camApp != null) onLaunchDeviceApp(camApp) else onLaunchApp(PlayBookAppId.MEDIA)
+            }
+            PlayBookNativeIconId.BLACKBERRY_WORLD -> {
+                val storeApp = deviceApps.firstOrNull { it.packageName == "com.android.vending" }
+                if (storeApp != null) onLaunchDeviceApp(storeApp) else onLaunchApp(PlayBookAppId.BROWSER)
+            }
+            else -> {
+                val target = iconId.targetBuiltInApp
+                if (target != null) onLaunchApp(target) else onOpenSettings()
+            }
+        }
+    }
+
+    fun isNativeIconRunning(iconId: PlayBookNativeIconId): Boolean {
+        val target = iconId.targetBuiltInApp ?: return false
+        return when (iconId) {
+            PlayBookNativeIconId.MUSIC,
+            PlayBookNativeIconId.VIDEOS,
+            PlayBookNativeIconId.VIDEO_CAMERA -> false
+            PlayBookNativeIconId.DOCS_TO_GO,
+            PlayBookNativeIconId.PRINT_TO_GO -> false
+            PlayBookNativeIconId.VOICE_NOTES,
+            PlayBookNativeIconId.WEATHER,
+            PlayBookNativeIconId.BLACKBERRY_WORLD -> false
+            else -> target in openAppIds
+        }
+    }
+
     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    // Static cached brush: ZERO RenderNode invalidation during 0..1 translationY finger drag!
+                    // Authentic PlayBook OS 2.1 translucent smoked glass (~56%-78% alpha):
+                    // lets the gleaming chrome medallion & carbon-fiber weave shine right through behind the icons!
                     val sheetBrush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xE80A0D12),
-                            Color(0xFB07090D),
-                            Color(0xFF050608)
+                            Color(0x94161A22),
+                            Color(0xBA0E1117),
+                            Color(0xCC090B0F)
                         )
                     )
                     onDrawBehind {
@@ -177,39 +301,46 @@ internal fun PlayBookAppTray(
                     }
                 }
         ) {
+            // Crisp PlayBook silver glass top edge bevel
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.24f))
+                    .background(Color.White.copy(alpha = 0.32f))
             )
 
-            // Subtle iOS-style pill grabber cue centered at the top edge of the sheet
+            // Subtle pill grabber cue centered at the top edge
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .width(38.dp)
-                        .height(3.5.dp)
+                        .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.34f))
+                        .background(Color.White.copy(alpha = 0.36f))
                 )
             }
 
-            // Constant Dock Header Row (zero layout jump during 0..1 sheet glide!)
+            // Swipeable Paginated PlayBook Glass Dock Row
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(96.dp)
+                    .height(98.dp)
             ) {
-                PlayBookFixedDockRow(
-                    openAppIds = openAppIds,
+                PlayBookPaginatedDockRow(
+                    deviceApps = deviceApps,
+                    dockExtraKeys = dockExtraKeys,
+                    bbSkinEnabled = bbSkinEnabled,
+                    openDeviceKeys = openDeviceKeys,
+                    isNativeRunning = ::isNativeIconRunning,
                     expandProgressProvider = expandProgressProvider,
-                    onLaunchApp = onLaunchApp,
+                    onLaunchNative = ::executeNativeIcon,
+                    onLaunchDevice = onLaunchDeviceApp,
+                    onLongPressEntry = { contextMenuEntry = it },
                     onOpenOfficesFolder = {
                         if (expandProgressProvider() > 0.5f && openFolderName == "OFFICES") {
                             onCloseFolder()
@@ -222,7 +353,6 @@ internal fun PlayBookAppTray(
                 )
             }
 
-            // KEPT PRE-MOUNTED AT ALL TIMES (no saveLayer alpha FBO -> pure hardware translationY glide!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -231,35 +361,44 @@ internal fun PlayBookAppTray(
                 AnimatedContent(
                     targetState = openFolderName,
                     transitionSpec = {
-                        (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 10 }) togetherWith
-                            (fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 12 })
+                        (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 10 }) togetherWith
+                            (fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 12 })
                     },
                     label = "folderOrAllAppsTransition"
                 ) { activeFolder ->
                     if (activeFolder != null) {
                         PlayBookOpenFolderView(
                             folderName = activeFolder,
-                            openAppIds = openAppIds,
                             openDeviceKeys = openDeviceKeys,
                             deviceApps = deviceApps,
+                            officesExtraKeys = officesExtraKeys,
+                            favoriteKeys = favoriteKeys,
+                            bbSkinEnabled = bbSkinEnabled,
+                            isNativeRunning = ::isNativeIconRunning,
                             onCloseFolder = onCloseFolder,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = ::executeNativeIcon,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = { contextMenuEntry = it },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         PlayBookFullAppsDrawerView(
                             selectedCategory = selectedCategory,
                             searchQuery = searchQuery,
-                            openAppIds = openAppIds,
                             openDeviceKeys = openDeviceKeys,
                             deviceApps = deviceApps,
+                            favoriteKeys = favoriteKeys,
+                            officesExtraKeys = officesExtraKeys,
+                            bbSkinEnabled = bbSkinEnabled,
                             isDefaultLauncher = isDefaultLauncher,
+                            isNativeRunning = ::isNativeIconRunning,
+                            onToggleBbSkin = ::toggleBbSkin,
                             onOpenOfficesFolder = { onOpenFolder("OFFICES") },
                             onCategorySelected = onCategorySelected,
                             onSearchQueryChange = onSearchQueryChange,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = ::executeNativeIcon,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = { contextMenuEntry = it },
                             onRefreshDeviceApps = onRefreshDeviceApps,
                             onDefaultLauncherChanged = onDefaultLauncherChanged,
                             modifier = Modifier.fillMaxSize()
@@ -269,41 +408,152 @@ internal fun PlayBookAppTray(
             }
         }
     }
+
+    val activeEntry = contextMenuEntry
+    if (activeEntry != null && activeEntry !is PlayBookLauncherEntry.OfficesFolder) {
+        PlayBookAppContextDialog(
+            entry = activeEntry,
+            isFavorite = activeEntry.entryKey in favoriteKeys,
+            isPinnedDock = activeEntry.entryKey in dockExtraKeys,
+            isInOffices = activeEntry.entryKey in officesExtraKeys,
+            bbSkinEnabled = bbSkinEnabled,
+            onDismiss = { contextMenuEntry = null },
+            onOpen = {
+                contextMenuEntry = null
+                when (activeEntry) {
+                    is PlayBookLauncherEntry.NativeIcon -> executeNativeIcon(activeEntry.iconId)
+                    is PlayBookLauncherEntry.Device -> onLaunchDeviceApp(activeEntry.app)
+                    PlayBookLauncherEntry.OfficesFolder -> Unit
+                }
+            },
+            onToggleFavorite = {
+                favoriteKeys = toggleSetPref(KEY_FAVORITES, favoriteKeys, activeEntry.entryKey)
+                contextMenuEntry = null
+            },
+            onToggleDock = {
+                dockExtraKeys = toggleSetPref(KEY_DOCK_EXTRA, dockExtraKeys, activeEntry.entryKey)
+                contextMenuEntry = null
+            },
+            onToggleOffices = {
+                officesExtraKeys = toggleSetPref(KEY_OFFICES_EXTRA, officesExtraKeys, activeEntry.entryKey)
+                contextMenuEntry = null
+            },
+            onOpenSystemAppInfo = if (activeEntry is PlayBookLauncherEntry.Device) {
+                {
+                    contextMenuEntry = null
+                    runCatching {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", activeEntry.app.packageName, null)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                }
+            } else {
+                null
+            }
+        )
+    }
 }
 
 @Composable
-private fun PlayBookFixedDockRow(
-    openAppIds: Set<PlayBookAppId>,
+private fun PlayBookPaginatedDockRow(
+    deviceApps: List<PlayBookDeviceApp>,
+    dockExtraKeys: Set<String>,
+    bbSkinEnabled: Boolean,
+    openDeviceKeys: Set<String>,
+    isNativeRunning: (PlayBookNativeIconId) -> Boolean,
     expandProgressProvider: () -> Float,
-    onLaunchApp: (PlayBookAppId) -> Unit,
+    onLaunchNative: (PlayBookNativeIconId) -> Unit,
+    onLaunchDevice: (PlayBookDeviceApp) -> Unit,
+    onLongPressEntry: (PlayBookLauncherEntry) -> Unit,
     onOpenOfficesFolder: () -> Unit,
     onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pages = remember(deviceApps, dockExtraKeys) {
+        val deviceByKey = deviceApps.associateBy { "dev_${it.packageName}/${it.activityName}" }
+        val nativeByKey = PlayBookNativeIconId.entries.associateBy { "native_${it.name}" }
+        val extraEntries = dockExtraKeys.mapNotNull { k ->
+            nativeByKey[k]?.let { PlayBookLauncherEntry.NativeIcon(it) }
+                ?: deviceByKey[k]?.let { PlayBookLauncherEntry.Device(it) }
+        }
+        val baseKeys = (DefaultDockPage1 + DefaultDockPage2).map { it.entryKey }.toSet()
+        val uniqueExtras = extraEntries.filterNot { it.entryKey in baseKeys }
+        val all = DefaultDockPage1 + DefaultDockPage2 + uniqueExtras
+        all.chunked(6)
+    }
+
+    val dockPagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size.coerceAtLeast(1) })
+
     Row(
-        modifier = modifier.padding(start = 18.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
+        modifier = modifier.padding(start = 16.dp, end = 10.dp, top = 1.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            DockPageOneEntries.forEach { entry ->
-                when (entry) {
-                    is PlayBookLauncherEntry.BuiltIn -> PlayBookTrayAppTile(
-                        appId = entry.appId,
-                        iconSize = 52.dp,
-                        isRunning = entry.appId in openAppIds,
-                        onClick = { onLaunchApp(entry.appId) }
-                    )
-                    is PlayBookLauncherEntry.Device -> Unit
-                    PlayBookLauncherEntry.OfficesFolder -> PlayBookOfficesFolderTile(
-                        iconSize = 52.dp,
-                        onClick = onOpenOfficesFolder
-                    )
+            HorizontalPager(
+                state = dockPagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { pageIdx ->
+                val entries = pages.getOrElse(pageIdx) { DefaultDockPage1 }
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    entries.forEach { entry ->
+                        when (entry) {
+                            is PlayBookLauncherEntry.NativeIcon -> PlayBookNativeAppTile(
+                                iconId = entry.iconId,
+                                iconSize = 54.dp,
+                                isRunning = isNativeRunning(entry.iconId),
+                                isFavorite = false,
+                                onClick = { onLaunchNative(entry.iconId) },
+                                onLongClick = { onLongPressEntry(entry) }
+                            )
+                            is PlayBookLauncherEntry.Device -> PlayBookDeviceAppTile(
+                                app = entry.app,
+                                iconSize = 54.dp,
+                                bbSkinEnabled = bbSkinEnabled,
+                                isRunning = entry.entryKey in openDeviceKeys,
+                                isFavorite = false,
+                                onClick = { onLaunchDevice(entry.app) },
+                                onLongClick = { onLongPressEntry(entry) }
+                            )
+                            PlayBookLauncherEntry.OfficesFolder -> PlayBookOfficesFolderTile(
+                                iconSize = 54.dp,
+                                onClick = onOpenOfficesFolder
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (pages.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 1.dp)
+                ) {
+                    repeat(pages.size) { idx ->
+                        val active = idx == dockPagerState.currentPage
+                        Box(
+                            modifier = Modifier
+                                .size(if (active) 5.5.dp else 4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) PlayBookColors.PlayBookCyan
+                                    else Color.White.copy(alpha = 0.30f)
+                                )
+                        )
+                    }
                 }
             }
         }
@@ -319,7 +569,7 @@ private fun PlayBookFixedDockRow(
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowUp,
                 contentDescription = "Alternar bandeja de aplicaciones",
-                tint = Color.White.copy(alpha = 0.90f),
+                tint = Color.White.copy(alpha = 0.92f),
                 modifier = Modifier
                     .size(28.dp)
                     .graphicsLayer {
@@ -330,50 +580,68 @@ private fun PlayBookFixedDockRow(
     }
 }
 
+/**
+ * 1:1 Real-Photo PlayBook Open Folder View (01_launcher_carpeta_offices.jpg):
+ * - Crisp silver 1.dp top & bottom hairlines
+ * - Angled 45° dark-metallic left trapezoid [X] close tab
+ * - Centered bold uppercase "OFFICES"
+ * - Translucent smoked-glass grid revealing the gleaming chrome medallion underneath
+ */
 @Composable
 private fun PlayBookOpenFolderView(
     folderName: String,
-    openAppIds: Set<PlayBookAppId>,
     openDeviceKeys: Set<String>,
     deviceApps: List<PlayBookDeviceApp>,
+    officesExtraKeys: Set<String>,
+    favoriteKeys: Set<String>,
+    bbSkinEnabled: Boolean,
+    isNativeRunning: (PlayBookNativeIconId) -> Boolean,
     onCloseFolder: () -> Unit,
-    onLaunchApp: (PlayBookAppId) -> Unit,
+    onLaunchNative: (PlayBookNativeIconId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onLongPressEntry: (PlayBookLauncherEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val officeKeywords = remember {
-        listOf("doc", "office", "sheet", "slide", "note", "calc", "mail", "gmail", "drive", "pdf", "print", "translate", "calendar", "contact", "keep", "word", "excel")
-    }
-    val allEntries = remember(deviceApps) {
-        val matched = deviceApps.filter { app ->
-            val hay = "${app.label} ${app.packageName}".lowercase()
-            officeKeywords.any { hay.contains(it) }
+    val folderNativeEntries = remember(officesExtraKeys) {
+        val base = OfficesNativeIcons.toMutableList()
+        PlayBookNativeIconId.entries.forEach { id ->
+            if ("native_${id.name}" in officesExtraKeys && id !in base) {
+                base.add(id)
+            }
         }
-        val extra = if (matched.isNotEmpty()) matched else deviceApps.take(18)
-        OfficesBuiltInApps.map { PlayBookLauncherEntry.BuiltIn(it) } +
-            extra.map { PlayBookLauncherEntry.Device(it) }
+        base.map { PlayBookLauncherEntry.NativeIcon(it) }
+    }
+
+    val folderDeviceApps = remember(deviceApps, officesExtraKeys) {
+        deviceApps.filter { app ->
+            val key = "dev_${app.packageName}/${app.activityName}"
+            if (key in officesExtraKeys) return@filter true
+            if (resolveNativePlayBookSkin(app.packageName, app.label) != null) return@filter false
+            val hay = "${app.label} ${app.packageName}".lowercase()
+            OfficeAppKeywords.any { hay.contains(it) }
+        }
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0x52090B0E))
+            .background(Color(0x28080A0E))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.22f))
+                .background(Color.White.copy(alpha = 0.28f))
         )
 
-        // Folder Header Strip ("X" left | Centered "OFFICES") — swipe down on header to close folder
+        // Authentic PlayBook Folder Header Strip with 45° chamfered left [X] tab (01_launcher_carpeta_offices.jpg)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                .height(38.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0x7814171D), Color(0x990C0E12))
+                        colors = listOf(Color(0x66161A22), Color(0x800B0D12))
                     )
                 )
                 .pointerInput(Unit) {
@@ -387,29 +655,52 @@ private fun PlayBookOpenFolderView(
                     )
                 }
         ) {
+            // Left 45° angled dark close tab matching 01_launcher_carpeta_offices.jpg
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 10.dp)
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .width(66.dp)
+                    .fillMaxHeight()
                     .clickable(onClick = onCloseFolder),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.CenterStart
             ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val trap = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width - size.height * 0.75f, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(
+                        path = trap,
+                        brush = Brush.verticalGradient(
+                            listOf(Color(0xCC232832), Color(0xE0101318))
+                        )
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.28f),
+                        start = Offset(size.width, 0f),
+                        end = Offset(size.width - size.height * 0.75f, size.height),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Cerrar carpeta $folderName",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .padding(start = 13.dp)
+                        .size(19.dp)
                 )
             }
 
             Text(
                 text = folderName.uppercase(),
-                fontSize = 14.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.9.sp,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -418,19 +709,21 @@ private fun PlayBookOpenFolderView(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.20f))
+                .background(Color.White.copy(alpha = 0.24f))
         )
 
-        // Vertically scrolling PlayBook Folder Grid (bottom -> top)
         PlayBookVerticalAppsGrid(
-            builtInEntries = OfficesBuiltInApps.map { PlayBookLauncherEntry.BuiltIn(it) },
-            deviceApps = allEntries.filterIsInstance<PlayBookLauncherEntry.Device>().map { it.app },
+            builtInEntries = folderNativeEntries,
+            deviceApps = folderDeviceApps,
             deviceSectionLabel = null,
-            openAppIds = openAppIds,
+            favoriteKeys = favoriteKeys,
+            bbSkinEnabled = bbSkinEnabled,
             openDeviceKeys = openDeviceKeys,
+            isNativeRunning = isNativeRunning,
             onOpenOfficesFolder = {},
-            onLaunchApp = onLaunchApp,
+            onLaunchNative = onLaunchNative,
             onLaunchDeviceApp = onLaunchDeviceApp,
+            onLongPressEntry = onLongPressEntry,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -447,23 +740,24 @@ private val OfficeAppKeywords = listOf(
 private fun PlayBookFullAppsDrawerView(
     selectedCategory: PlayBookTrayCategory,
     searchQuery: String,
-    openAppIds: Set<PlayBookAppId>,
     openDeviceKeys: Set<String>,
     deviceApps: List<PlayBookDeviceApp>,
+    favoriteKeys: Set<String>,
+    officesExtraKeys: Set<String>,
+    bbSkinEnabled: Boolean,
     isDefaultLauncher: Boolean,
+    isNativeRunning: (PlayBookNativeIconId) -> Boolean,
+    onToggleBbSkin: () -> Unit,
     onOpenOfficesFolder: () -> Unit,
     onCategorySelected: (PlayBookTrayCategory) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onLaunchApp: (PlayBookAppId) -> Unit,
+    onLaunchNative: (PlayBookNativeIconId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onLongPressEntry: (PlayBookLauncherEntry) -> Unit,
     onRefreshDeviceApps: () -> Unit,
     onDefaultLauncherChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 5 horizontal category tab modules:
-    // 0: All | 1: Favorites | 2: Media | 3: Games | 4: OFFICES
-    // Swiping left <-> right ONLY switches between these category tabs.
-    // Inside All (and every tab), applications scroll VERTICALLY bottom -> top!
     val scope = rememberCoroutineScope()
     val tabPagerState = rememberPagerState(
         initialPage = selectedCategory.ordinal.coerceIn(0, 3),
@@ -471,7 +765,6 @@ private fun PlayBookFullAppsDrawerView(
     )
     val trimmedQuery = searchQuery.trim()
 
-    // Sync pager swipes back to selectedCategory when landing on tabs 0..3
     LaunchedEffect(tabPagerState.currentPage) {
         val page = tabPagerState.currentPage
         if (page in PlayBookTrayCategory.entries.indices) {
@@ -482,25 +775,27 @@ private fun PlayBookFullAppsDrawerView(
         }
     }
 
-    // Sync external selectedCategory changes to pager (when not on the OFFICES tab)
     LaunchedEffect(selectedCategory) {
         if (tabPagerState.currentPage != 4 && tabPagerState.currentPage != selectedCategory.ordinal) {
             tabPagerState.animateScrollToPage(selectedCategory.ordinal)
         }
     }
 
-    val officesDeviceApps = remember(deviceApps) {
-        val matched = deviceApps.filter { app ->
+    val officesDeviceApps = remember(deviceApps, officesExtraKeys) {
+        deviceApps.filter { app ->
+            val key = "dev_${app.packageName}/${app.activityName}"
+            if (key in officesExtraKeys) return@filter true
+            if (resolveNativePlayBookSkin(app.packageName, app.label) != null) return@filter false
             val hay = "${app.label} ${app.packageName}".lowercase()
             OfficeAppKeywords.any { hay.contains(it) }
         }
-        if (matched.isNotEmpty()) matched else deviceApps.take(18)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
         PlayBookTrayTabBar(
             activeTabIndex = tabPagerState.currentPage,
             searchQuery = searchQuery,
+            bbSkinEnabled = bbSkinEnabled,
             isDefaultLauncher = isDefaultLauncher,
             onTabSelected = { targetIndex ->
                 if (targetIndex in PlayBookTrayCategory.entries.indices) {
@@ -508,20 +803,20 @@ private fun PlayBookFullAppsDrawerView(
                 }
                 scope.launch { tabPagerState.animateScrollToPage(targetIndex) }
             },
+            onToggleBbSkin = onToggleBbSkin,
             onSearchQueryChange = onSearchQueryChange,
             onRefreshDeviceApps = onRefreshDeviceApps,
             onDefaultLauncherChanged = onDefaultLauncherChanged
         )
 
         if (trimmedQuery.isNotEmpty()) {
-            val matchingBuiltIns = remember(trimmedQuery) {
-                PlayBookAppId.entries
+            val matchingNatives = remember(trimmedQuery) {
+                PlayBookNativeIconId.entries
                     .filter {
-                        it.title.contains(trimmedQuery, ignoreCase = true) ||
-                            it.subtitle.contains(trimmedQuery, ignoreCase = true) ||
+                        it.defaultTitle.contains(trimmedQuery, ignoreCase = true) ||
                             it.name.contains(trimmedQuery, ignoreCase = true)
                     }
-                    .map { PlayBookLauncherEntry.BuiltIn(it) }
+                    .map { PlayBookLauncherEntry.NativeIcon(it) }
             }
             val matchingDevice = remember(deviceApps, trimmedQuery) {
                 deviceApps.filter {
@@ -529,7 +824,7 @@ private fun PlayBookFullAppsDrawerView(
                         it.packageName.contains(trimmedQuery, ignoreCase = true)
                 }
             }
-            if (matchingBuiltIns.isEmpty() && matchingDevice.isEmpty()) {
+            if (matchingNatives.isEmpty() && matchingDevice.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -544,21 +839,23 @@ private fun PlayBookFullAppsDrawerView(
                 }
             } else {
                 PlayBookVerticalAppsGrid(
-                    builtInEntries = matchingBuiltIns,
+                    builtInEntries = matchingNatives,
                     deviceApps = matchingDevice,
                     deviceSectionLabel = if (matchingDevice.isNotEmpty()) "APPS DE LA TABLET · ${matchingDevice.size}" else null,
-                    openAppIds = openAppIds,
+                    favoriteKeys = favoriteKeys,
+                    bbSkinEnabled = bbSkinEnabled,
                     openDeviceKeys = openDeviceKeys,
+                    isNativeRunning = isNativeRunning,
                     onOpenOfficesFolder = onOpenOfficesFolder,
-                    onLaunchApp = onLaunchApp,
+                    onLaunchNative = onLaunchNative,
                     onLaunchDeviceApp = onLaunchDeviceApp,
+                    onLongPressEntry = onLongPressEntry,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 )
             }
         } else {
-            // HorizontalPager ONLY switches between category tab modules (All | Favorites | Media | Games | OFFICES)
             HorizontalPager(
                 state = tabPagerState,
                 modifier = Modifier
@@ -567,99 +864,115 @@ private fun PlayBookFullAppsDrawerView(
             ) { pageIndex ->
                 when (pageIndex) {
                     0 -> {
-                        // ALL: vertical bottom -> top scroll across ALL PlayBook & installed tablet apps
-                        val allBuiltIns = remember {
+                        // ALL: Folder OFFICES + All 19 Native BlackBerry PlayBook OS 2.1 Icons + Installed Tablet Apps
+                        val allNatives = remember {
                             buildList {
                                 add(PlayBookLauncherEntry.OfficesFolder)
-                                PlayBookAppId.entries.forEach { add(PlayBookLauncherEntry.BuiltIn(it)) }
+                                PlayBookNativeIconId.entries.forEach { add(PlayBookLauncherEntry.NativeIcon(it)) }
                             }
                         }
                         PlayBookVerticalAppsGrid(
-                            builtInEntries = allBuiltIns,
+                            builtInEntries = allNatives,
                             deviceApps = deviceApps,
-                            deviceSectionLabel = if (deviceApps.isNotEmpty()) "TODAS LAS APLICACIONES · ${deviceApps.size}" else null,
-                            openAppIds = openAppIds,
+                            deviceSectionLabel = if (deviceApps.isNotEmpty()) "APLICACIONES DE LA TABLET · ${deviceApps.size}  (MANTÉN PULSADO UN ICONO PARA OPCIONES)" else null,
+                            favoriteKeys = favoriteKeys,
+                            bbSkinEnabled = bbSkinEnabled,
                             openDeviceKeys = openDeviceKeys,
+                            isNativeRunning = isNativeRunning,
                             onOpenOfficesFolder = onOpenOfficesFolder,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = onLaunchNative,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = onLongPressEntry,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     1 -> {
-                        // FAVORITES: vertical scroll of favorite PlayBook apps
-                        val favBuiltIns = remember {
-                            PlayBookAppId.entries
-                                .filter { PlayBookTrayCategory.FAVORITES in it.categories }
-                                .map { PlayBookLauncherEntry.BuiltIn(it) }
+                        // FAVORITES: User-curated favorite Native PlayBook apps + favorite Android tablet apps!
+                        val favNatives = remember(favoriteKeys) {
+                            PlayBookNativeIconId.entries
+                                .filter { "native_${it.name}" in favoriteKeys }
+                                .map { PlayBookLauncherEntry.NativeIcon(it) }
+                        }
+                        val favDevices = remember(deviceApps, favoriteKeys) {
+                            deviceApps.filter { "dev_${it.packageName}/${it.activityName}" in favoriteKeys }
                         }
                         PlayBookVerticalAppsGrid(
-                            builtInEntries = favBuiltIns,
-                            deviceApps = emptyList(),
-                            deviceSectionLabel = null,
-                            openAppIds = openAppIds,
+                            builtInEntries = favNatives,
+                            deviceApps = favDevices,
+                            deviceSectionLabel = if (favDevices.isNotEmpty()) "FAVORITOS DE LA TABLET · ${favDevices.size}" else null,
+                            favoriteKeys = favoriteKeys,
+                            bbSkinEnabled = bbSkinEnabled,
                             openDeviceKeys = openDeviceKeys,
+                            isNativeRunning = isNativeRunning,
                             onOpenOfficesFolder = onOpenOfficesFolder,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = onLaunchNative,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = onLongPressEntry,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     2 -> {
-                        // MEDIA: vertical scroll of PlayBook & installed media apps
-                        val mediaBuiltIns = remember {
-                            PlayBookAppId.entries
+                        // MEDIA: Pictures, Music, Videos, Video Camera, Voice Notes, Browser + Installed Media Apps
+                        val mediaNatives = remember {
+                            PlayBookNativeIconId.entries
                                 .filter { PlayBookTrayCategory.MEDIA in it.categories }
-                                .map { PlayBookLauncherEntry.BuiltIn(it) }
+                                .map { PlayBookLauncherEntry.NativeIcon(it) }
                         }
                         val mediaDeviceApps = remember(deviceApps) {
                             deviceApps.filter { it.isMedia }
                         }
                         PlayBookVerticalAppsGrid(
-                            builtInEntries = mediaBuiltIns,
+                            builtInEntries = mediaNatives,
                             deviceApps = mediaDeviceApps,
                             deviceSectionLabel = if (mediaDeviceApps.isNotEmpty()) "MULTIMEDIA INSTALADA · ${mediaDeviceApps.size}" else null,
-                            openAppIds = openAppIds,
+                            favoriteKeys = favoriteKeys,
+                            bbSkinEnabled = bbSkinEnabled,
                             openDeviceKeys = openDeviceKeys,
+                            isNativeRunning = isNativeRunning,
                             onOpenOfficesFolder = onOpenOfficesFolder,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = onLaunchNative,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = onLongPressEntry,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     3 -> {
-                        // GAMES: vertical scroll of installed games + PlayBook mini-puzzle
                         val gameApps = remember(deviceApps) {
                             deviceApps.filter { it.isGame }
                         }
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val cols = if (maxWidth >= 640.dp) 6 else 4
-                            val iconSz = if (cols == 6 && maxWidth < 760.dp) 52.dp else 56.dp
+                            val iconSz = if (cols == 6 && maxWidth < 760.dp) 54.dp else 60.dp
                             PlayBookGamesTabContent(
                                 gameApps = gameApps,
+                                favoriteKeys = favoriteKeys,
+                                bbSkinEnabled = bbSkinEnabled,
                                 openDeviceKeys = openDeviceKeys,
                                 columns = cols,
                                 iconSize = iconSz,
-                                onLaunchApp = onLaunchApp,
+                                onLaunchNative = onLaunchNative,
                                 onLaunchDeviceApp = onLaunchDeviceApp,
+                                onLongPressEntry = onLongPressEntry,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
                     else -> {
-                        // OFFICES tab module: vertical scroll of productivity & office apps
-                        val officeBuiltIns = remember {
-                            OfficesBuiltInApps.map { PlayBookLauncherEntry.BuiltIn(it) }
+                        val officeNatives = remember {
+                            OfficesNativeIcons.map { PlayBookLauncherEntry.NativeIcon(it) }
                         }
                         PlayBookVerticalAppsGrid(
-                            builtInEntries = officeBuiltIns,
+                            builtInEntries = officeNatives,
                             deviceApps = officesDeviceApps,
                             deviceSectionLabel = if (officesDeviceApps.isNotEmpty()) "OFICINA Y PRODUCTIVIDAD · ${officesDeviceApps.size}" else null,
-                            openAppIds = openAppIds,
+                            favoriteKeys = favoriteKeys,
+                            bbSkinEnabled = bbSkinEnabled,
                             openDeviceKeys = openDeviceKeys,
+                            isNativeRunning = isNativeRunning,
                             onOpenOfficesFolder = onOpenOfficesFolder,
-                            onLaunchApp = onLaunchApp,
+                            onLaunchNative = onLaunchNative,
                             onLaunchDeviceApp = onLaunchDeviceApp,
+                            onLongPressEntry = onLongPressEntry,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -669,30 +982,29 @@ private fun PlayBookFullAppsDrawerView(
     }
 }
 
-/**
- * Vertically scrollable PlayBook app grid (bottom -> top swipe) adapting automatically
- * to Landscape (6 columns) and Portrait (4–6 columns depending on width).
- */
 @Composable
 private fun PlayBookVerticalAppsGrid(
     builtInEntries: List<PlayBookLauncherEntry>,
     deviceApps: List<PlayBookDeviceApp>,
     deviceSectionLabel: String?,
-    openAppIds: Set<PlayBookAppId>,
+    favoriteKeys: Set<String>,
+    bbSkinEnabled: Boolean,
     openDeviceKeys: Set<String>,
+    isNativeRunning: (PlayBookNativeIconId) -> Boolean,
     onOpenOfficesFolder: () -> Unit,
-    onLaunchApp: (PlayBookAppId) -> Unit,
+    onLaunchNative: (PlayBookNativeIconId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onLongPressEntry: (PlayBookLauncherEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier) {
         val columns = if (maxWidth >= 640.dp) 6 else 4
-        val iconSize = if (columns == 6 && maxWidth < 760.dp) 52.dp else 58.dp
+        val iconSize = if (columns == 6 && maxWidth < 760.dp) 54.dp else 62.dp
         val gridState = rememberLazyGridState()
         val isTrayCollapsed = LocalTrayCollapsedFlag.current
 
         LaunchedEffect(isTrayCollapsed) {
-            if (isTrayCollapsed && gridState.firstVisibleItemIndex > 0 || (isTrayCollapsed && gridState.firstVisibleItemScrollOffset > 0)) {
+            if (isTrayCollapsed && (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)) {
                 gridState.scrollToItem(0)
             }
         }
@@ -700,24 +1012,18 @@ private fun PlayBookVerticalAppsGrid(
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(
                 items = builtInEntries,
-                key = { entry ->
-                    when (entry) {
-                        PlayBookLauncherEntry.OfficesFolder -> "folder_offices"
-                        is PlayBookLauncherEntry.BuiltIn -> "builtin_${entry.appId.name}"
-                        is PlayBookLauncherEntry.Device -> "dev_inline_${entry.app.packageName}/${entry.app.activityName}"
-                    }
-                },
+                key = { it.entryKey },
                 contentType = { entry ->
                     when (entry) {
                         PlayBookLauncherEntry.OfficesFolder -> "folder_tile"
-                        is PlayBookLauncherEntry.BuiltIn -> "builtin_tile"
+                        is PlayBookLauncherEntry.NativeIcon -> "native_tile"
                         is PlayBookLauncherEntry.Device -> "device_tile"
                     }
                 }
@@ -727,17 +1033,22 @@ private fun PlayBookVerticalAppsGrid(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     when (entry) {
-                        is PlayBookLauncherEntry.BuiltIn -> PlayBookTrayAppTile(
-                            appId = entry.appId,
+                        is PlayBookLauncherEntry.NativeIcon -> PlayBookNativeAppTile(
+                            iconId = entry.iconId,
                             iconSize = iconSize,
-                            isRunning = entry.appId in openAppIds,
-                            onClick = { onLaunchApp(entry.appId) }
+                            isRunning = isNativeRunning(entry.iconId),
+                            isFavorite = entry.entryKey in favoriteKeys,
+                            onClick = { onLaunchNative(entry.iconId) },
+                            onLongClick = { onLongPressEntry(entry) }
                         )
                         is PlayBookLauncherEntry.Device -> PlayBookDeviceAppTile(
                             app = entry.app,
                             iconSize = iconSize,
-                            isRunning = "dev_${entry.app.packageName}/${entry.app.activityName}" in openDeviceKeys,
-                            onClick = { onLaunchDeviceApp(entry.app) }
+                            bbSkinEnabled = bbSkinEnabled,
+                            isRunning = entry.entryKey in openDeviceKeys,
+                            isFavorite = entry.entryKey in favoriteKeys,
+                            onClick = { onLaunchDeviceApp(entry.app) },
+                            onLongClick = { onLongPressEntry(entry) }
                         )
                         PlayBookLauncherEntry.OfficesFolder -> PlayBookOfficesFolderTile(
                             iconSize = iconSize,
@@ -764,6 +1075,7 @@ private fun PlayBookVerticalAppsGrid(
                 key = { app -> "device_${app.packageName}/${app.activityName}" },
                 contentType = { "device_tile" }
             ) { app ->
+                val devEntry = remember(app) { PlayBookLauncherEntry.Device(app) }
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter
@@ -771,8 +1083,11 @@ private fun PlayBookVerticalAppsGrid(
                     PlayBookDeviceAppTile(
                         app = app,
                         iconSize = iconSize,
-                        isRunning = "dev_${app.packageName}/${app.activityName}" in openDeviceKeys,
-                        onClick = { onLaunchDeviceApp(app) }
+                        bbSkinEnabled = bbSkinEnabled,
+                        isRunning = devEntry.entryKey in openDeviceKeys,
+                        isFavorite = devEntry.entryKey in favoriteKeys,
+                        onClick = { onLaunchDeviceApp(app) },
+                        onLongClick = { onLongPressEntry(devEntry) }
                     )
                 }
             }
@@ -791,7 +1106,7 @@ private fun PlayBookOfficesFolderTile(
         targetValue = if (pressed) 0.92f else 1f,
         label = "folderTileScale"
     )
-    val folderShape = RoundedCornerShape(11.dp)
+    val folderShape = RoundedCornerShape(12.dp)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -816,10 +1131,10 @@ private fun PlayBookOfficesFolderTile(
                 .clip(folderShape)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0x992A303B), Color(0xCC11141A))
+                        colors = listOf(Color(0x9E303744), Color(0xC213171F))
                     )
                 )
-                .border(1.2.dp, Color.White.copy(alpha = 0.42f), folderShape)
+                .border(1.3.dp, Color.White.copy(alpha = 0.48f), folderShape)
                 .padding(5.dp)
         ) {
             Column(
@@ -830,31 +1145,21 @@ private fun PlayBookOfficesFolderTile(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    PlayBookAppIcon(PlayBookAppId.NOTES, size = (iconSize - 14.dp) / 2f)
-                    PlayBookAppIcon(PlayBookAppId.CALCULATOR, size = (iconSize - 14.dp) / 2f)
+                    PlayBookNativeIcon(PlayBookNativeIconId.NOTES, size = (iconSize - 14.dp) / 2f)
+                    PlayBookNativeIcon(PlayBookNativeIconId.CALCULATOR, size = (iconSize - 14.dp) / 2f)
                 }
                 Row(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    PlayBookAppIcon(PlayBookAppId.CALENDAR, size = (iconSize - 14.dp) / 2f)
-                    PlayBookAppIcon(PlayBookAppId.MESSAGES, size = (iconSize - 14.dp) / 2f)
+                    PlayBookNativeIcon(PlayBookNativeIconId.CALENDAR, size = (iconSize - 14.dp) / 2f)
+                    PlayBookNativeIcon(PlayBookNativeIconId.DOCS_TO_GO, size = (iconSize - 14.dp) / 2f)
                 }
             }
         }
         Text(
             text = "OFFICES",
-            style = TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.85f),
-                    offset = Offset(0f, 1.2f),
-                    blurRadius = 3f
-                )
-            ),
+            style = IconLabelStyle,
             textAlign = TextAlign.Center,
             maxLines = 1
         )
@@ -877,15 +1182,16 @@ private fun PlayBookTraySectionDivider(
             modifier = Modifier
                 .width(18.dp)
                 .height(1.dp)
-                .background(PlayBookColors.PlayBookCyan.copy(alpha = 0.55f))
+                .background(PlayBookColors.PlayBookCyan.copy(alpha = 0.65f))
         )
         Text(
             text = label,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = PlayBookColors.PlayBookCyan.copy(alpha = 0.92f),
-            letterSpacing = 1.1.sp,
-            maxLines = 1
+            color = Color(0xFFB5E6FF),
+            letterSpacing = 1.0.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Box(
             modifier = Modifier
@@ -893,7 +1199,7 @@ private fun PlayBookTraySectionDivider(
                 .height(1.dp)
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(Color(0x558CD9FF), Color(0x188CD9FF), Color.Transparent)
+                        colors = listOf(Color(0x668CD9FF), Color(0x1E8CD9FF), Color.Transparent)
                     )
                 )
         )
@@ -904,8 +1210,10 @@ private fun PlayBookTraySectionDivider(
 private fun PlayBookTrayTabBar(
     activeTabIndex: Int,
     searchQuery: String,
+    bbSkinEnabled: Boolean,
     isDefaultLauncher: Boolean,
     onTabSelected: (Int) -> Unit,
+    onToggleBbSkin: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRefreshDeviceApps: () -> Unit,
     onDefaultLauncherChanged: () -> Unit
@@ -936,7 +1244,7 @@ private fun PlayBookTrayTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.22f))
+                .background(Color.White.copy(alpha = 0.26f))
         )
 
         Row(
@@ -945,7 +1253,7 @@ private fun PlayBookTrayTabBar(
                 .height(38.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xB8171B22), Color(0xC80D1015))
+                        colors = listOf(Color(0x881F252F), Color(0xA4101319))
                     )
                 )
                 .padding(horizontal = 12.dp),
@@ -964,7 +1272,7 @@ private fun PlayBookTrayTabBar(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(20.dp)
-                                .background(Color.White.copy(alpha = 0.16f))
+                                .background(Color.White.copy(alpha = 0.20f))
                         )
                     }
                     PlayBookMetallicTab(
@@ -977,7 +1285,7 @@ private fun PlayBookTrayTabBar(
                     modifier = Modifier
                         .width(1.dp)
                         .height(20.dp)
-                        .background(Color.White.copy(alpha = 0.16f))
+                        .background(Color.White.copy(alpha = 0.20f))
                 )
                 PlayBookMetallicTab(
                     label = "OFFICES",
@@ -992,6 +1300,10 @@ private fun PlayBookTrayTabBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                PlayBookBbIconsToggleChip(
+                    enabled = bbSkinEnabled,
+                    onClick = onToggleBbSkin
+                )
                 PlayBookDefaultHomeChip(
                     isDefault = isDefaultLauncher,
                     onClick = ::requestDefaultHome
@@ -1001,7 +1313,7 @@ private fun PlayBookTrayTabBar(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
                     modifier = Modifier
-                        .width(156.dp)
+                        .width(152.dp)
                         .height(27.dp)
                 )
             }
@@ -1011,7 +1323,40 @@ private fun PlayBookTrayTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.18f))
+                .background(Color.White.copy(alpha = 0.22f))
+        )
+    }
+}
+
+@Composable
+private fun PlayBookBbIconsToggleChip(
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier = Modifier
+            .height(27.dp)
+            .clip(shape)
+            .background(
+                if (enabled) Brush.verticalGradient(listOf(Color(0xFF0A6699), Color(0xFF063C5E)))
+                else Brush.verticalGradient(listOf(Color(0x99232933), Color(0x9913171E)))
+            )
+            .border(
+                1.dp,
+                if (enabled) PlayBookColors.PlayBookCyan else Color.White.copy(alpha = 0.24f),
+                shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (enabled) "✦ Iconos BB" else "Iconos Orig.",
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) Color(0xFFD6F5FF) else PlayBookColors.TextSilver,
+            maxLines = 1
         )
     }
 }
@@ -1028,25 +1373,25 @@ private fun PlayBookMetallicTab(
             .clickable(onClick = onClick)
             .background(
                 if (selected) {
-                    Brush.verticalGradient(listOf(Color(0x88243E59), Color(0x99112233)))
+                    Brush.verticalGradient(listOf(Color(0x8C1E4266), Color(0x9E0E243B)))
                 } else {
                     Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                 }
             )
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 15.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else PlayBookColors.TextSilver
+            color = if (selected) Color.White else Color(0xFFD0D8E3)
         )
         if (selected) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .width(44.dp)
+                    .width(46.dp)
                     .height(2.5.dp)
                     .background(PlayBookColors.PlayBookCyan)
             )
@@ -1118,10 +1463,10 @@ private fun PlayBookCompactSearchField(
     Row(
         modifier = modifier
             .clip(shape)
-            .background(Color(0xAA080B10))
+            .background(Color(0x99080B10))
             .border(
                 width = 1.dp,
-                color = if (value.isNotEmpty()) PlayBookColors.PlayBookCyan else Color.White.copy(alpha = 0.24f),
+                color = if (value.isNotEmpty()) PlayBookColors.PlayBookCyan else Color.White.copy(alpha = 0.26f),
                 shape = shape
             )
             .padding(horizontal = 8.dp),
@@ -1131,12 +1476,12 @@ private fun PlayBookCompactSearchField(
         Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = "Buscar apps",
-            tint = if (value.isNotEmpty()) PlayBookColors.PlayBookCyan else PlayBookColors.TextDim,
+            tint = if (value.isNotEmpty()) PlayBookColors.PlayBookCyan else PlayBookColors.TextSilver,
             modifier = Modifier.size(14.dp)
         )
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
-                Text(text = "Buscar...", fontSize = 11.sp, color = PlayBookColors.TextDim, maxLines = 1)
+                Text(text = "Buscar...", fontSize = 11.sp, color = Color(0xFFA0AAB8), maxLines = 1)
             }
             BasicTextField(
                 value = value,
@@ -1160,40 +1505,147 @@ private fun PlayBookCompactSearchField(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlayBookTrayAppTile(
-    appId: PlayBookAppId,
+private fun PlayBookNativeAppTile(
+    iconId: PlayBookNativeIconId,
     iconSize: Dp,
     isRunning: Boolean,
-    onClick: () -> Unit
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .clickable(
+            .widthIn(min = 106.dp, max = 132.dp)
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
             .padding(vertical = 3.dp, horizontal = 4.dp)
     ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            PlayBookAppIcon(appId = appId, size = iconSize)
+        Box {
+            PlayBookNativeIcon(iconId = iconId, size = iconSize)
             if (isRunning) {
+                // Authentic PlayBook subtle top-right running sparkle / cyan status pip
                 Box(
                     modifier = Modifier
-                        .padding(2.dp)
-                        .size(7.dp)
+                        .align(Alignment.TopEnd)
+                        .size(8.dp)
                         .background(PlayBookColors.PlayBookCyan, CircleShape)
+                        .border(1.dp, Color.White, CircleShape)
+                )
+            } else if (isFavorite) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .background(Color(0xFFFFCA28), CircleShape)
                 )
             }
         }
         Text(
-            text = appId.title,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
+            text = iconId.defaultTitle,
+            style = IconLabelStyle,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlayBookDeviceAppTile(
+    app: PlayBookDeviceApp,
+    iconSize: Dp,
+    bbSkinEnabled: Boolean,
+    isRunning: Boolean = false,
+    isFavorite: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val skinId = remember(app.packageName, app.label, bbSkinEnabled) {
+        if (bbSkinEnabled) resolveNativePlayBookSkin(app.packageName, app.label) else null
+    }
+
+    // Frameless floating icon tile (matching real PlayBook 01_launcher_carpeta_offices.jpg — zero ugly dark box!)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .widthIn(min = 106.dp, max = 132.dp)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(vertical = 3.dp, horizontal = 4.dp)
+    ) {
+        Box {
+            if (skinId != null) {
+                PlayBookNativeIcon(iconId = skinId, size = iconSize)
+            } else {
+                Box(
+                    modifier = Modifier.size(iconSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val iconBitmap = app.icon
+                    if (iconBitmap != null) {
+                        Image(
+                            bitmap = iconBitmap,
+                            contentDescription = app.label,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(2.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    Brush.verticalGradient(listOf(Color(0xFF283446), Color(0xFF131922)))
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = app.label.firstOrNull()?.uppercase() ?: "A",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PlayBookColors.PlayBookCyan
+                            )
+                        }
+                    }
+                }
+            }
+            if (isRunning) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(8.dp)
+                        .background(PlayBookColors.PlayBookCyan, CircleShape)
+                        .border(1.dp, Color.White, CircleShape)
+                )
+            } else if (isFavorite) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .background(Color(0xFFFFCA28), CircleShape)
+                )
+            }
+        }
+        Text(
+            text = app.label,
+            style = IconLabelStyle,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1202,90 +1654,159 @@ private fun PlayBookTrayAppTile(
 }
 
 @Composable
-private fun PlayBookDeviceAppTile(
-    app: PlayBookDeviceApp,
-    iconSize: Dp,
-    isRunning: Boolean = false,
-    onClick: () -> Unit
+private fun PlayBookAppContextDialog(
+    entry: PlayBookLauncherEntry,
+    isFavorite: Boolean,
+    isPinnedDock: Boolean,
+    isInOffices: Boolean,
+    bbSkinEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleDock: () -> Unit,
+    onToggleOffices: () -> Unit,
+    onOpenSystemAppInfo: (() -> Unit)?
 ) {
-    // Ultra-fast single-pass GPU tile (zero .shadow() outline layers, zero triple .clip(), zero CPU text blur!)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(vertical = 3.dp, horizontal = 4.dp)
-    ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            Box(
-                modifier = Modifier
-                    .size(iconSize)
-                    .drawBehind {
-                        val cr = CornerRadius(12.dp.toPx(), 12.dp.toPx())
-                        drawRoundRect(
-                            color = Color(0x99161C25),
-                            cornerRadius = cr
-                        )
-                        drawRoundRect(
-                            color = Color(0x3DFFFFFF),
-                            cornerRadius = cr,
-                            style = Stroke(width = 1.dp.toPx())
-                        )
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                val iconBitmap = app.icon
-                if (iconBitmap != null) {
-                    Image(
-                        bitmap = iconBitmap,
-                        contentDescription = app.label,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(5.dp)
+    Dialog(onDismissRequest = onDismiss) {
+        val cardShape = RoundedCornerShape(12.dp)
+        Column(
+            modifier = Modifier
+                .width(340.dp)
+                .shadow(24.dp, cardShape)
+                .clip(cardShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xF2242A35), Color(0xF712161D))
                     )
-                } else {
+                )
+                .border(1.2.dp, Color.White.copy(alpha = 0.35f), cardShape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when (entry) {
+                    is PlayBookLauncherEntry.NativeIcon -> PlayBookNativeIcon(entry.iconId, size = 48.dp)
+                    is PlayBookLauncherEntry.Device -> {
+                        val skin = if (bbSkinEnabled) resolveNativePlayBookSkin(entry.app.packageName, entry.app.label) else null
+                        if (skin != null) {
+                            PlayBookNativeIcon(skin, size = 48.dp)
+                        } else if (entry.app.icon != null) {
+                            Image(
+                                bitmap = entry.app.icon!!,
+                                contentDescription = entry.app.label,
+                                modifier = Modifier.size(48.dp)
+                            )
+                        }
+                    }
+                    PlayBookLauncherEntry.OfficesFolder -> Unit
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = app.label.firstOrNull()?.uppercase() ?: "A",
-                        fontSize = 20.sp,
+                        text = entry.displayTitle,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = PlayBookColors.PlayBookCyan
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (entry is PlayBookLauncherEntry.Device) entry.app.packageName else "Aplicación nativa PlayBook OS 2.1",
+                        fontSize = 11.sp,
+                        color = PlayBookColors.TextSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            if (isRunning) {
-                Box(
-                    modifier = Modifier
-                        .padding(2.dp)
-                        .size(7.dp)
-                        .background(PlayBookColors.PlayBookCyan, CircleShape)
+
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.16f)))
+
+            PlayBookContextActionRow(
+                icon = Icons.Filled.Star,
+                iconTint = Color(0xFFFFCA28),
+                label = if (isFavorite) "Quitar de Favoritos" else "Añadir a Favoritos",
+                onClick = onToggleFavorite
+            )
+            PlayBookContextActionRow(
+                icon = Icons.Filled.PushPin,
+                iconTint = PlayBookColors.PlayBookCyan,
+                label = if (isPinnedDock) "Quitar del Dock inferior" else "Fijar en el Dock inferior",
+                onClick = onToggleDock
+            )
+            PlayBookContextActionRow(
+                icon = Icons.Filled.Folder,
+                iconTint = Color(0xFF56D870),
+                label = if (isInOffices) "Quitar de carpeta OFFICES" else "Añadir a carpeta OFFICES",
+                onClick = onToggleOffices
+            )
+            if (onOpenSystemAppInfo != null) {
+                PlayBookContextActionRow(
+                    icon = Icons.Filled.Info,
+                    iconTint = Color(0xFF9AC8FF),
+                    label = "Información del sistema / Desinstalar",
+                    onClick = onOpenSystemAppInfo
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PlayBookBevelButton(
+                    text = "Cancelar",
+                    onClick = onDismiss,
+                    accent = false,
+                    modifier = Modifier.weight(1f).height(34.dp)
+                )
+                PlayBookBevelButton(
+                    text = "Abrir",
+                    onClick = onOpen,
+                    accent = true,
+                    modifier = Modifier.weight(1f).height(34.dp)
                 )
             }
         }
-        Text(
-            text = app.label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color(0xFFF3F6FA),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    }
+}
+
+@Composable
+private fun PlayBookContextActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    label: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(7.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0x4410141C))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+        Text(text = label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
     }
 }
 
 @Composable
 private fun PlayBookGamesTabContent(
     gameApps: List<PlayBookDeviceApp>,
+    favoriteKeys: Set<String>,
+    bbSkinEnabled: Boolean,
     openDeviceKeys: Set<String>,
     columns: Int,
     iconSize: Dp,
-    onLaunchApp: (PlayBookAppId) -> Unit,
+    onLaunchNative: (PlayBookNativeIconId) -> Unit,
     onLaunchDeviceApp: (PlayBookDeviceApp) -> Unit,
+    onLongPressEntry: (PlayBookLauncherEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyVerticalGrid(
@@ -1300,11 +1821,15 @@ private fun PlayBookGamesTabContent(
                 PlayBookTraySectionDivider(label = "JUEGOS INSTALADOS · ${gameApps.size}", topPadding = 0.dp)
             }
             items(items = gameApps, key = { "game_${it.packageName}/${it.activityName}" }) { game ->
+                val devEntry = remember(game) { PlayBookLauncherEntry.Device(game) }
                 PlayBookDeviceAppTile(
                     app = game,
                     iconSize = iconSize,
-                    isRunning = "dev_${game.packageName}/${game.activityName}" in openDeviceKeys,
-                    onClick = { onLaunchDeviceApp(game) }
+                    bbSkinEnabled = bbSkinEnabled,
+                    isRunning = devEntry.entryKey in openDeviceKeys,
+                    isFavorite = devEntry.entryKey in favoriteKeys,
+                    onClick = { onLaunchDeviceApp(game) },
+                    onLongClick = { onLongPressEntry(devEntry) }
                 )
             }
         }
@@ -1319,29 +1844,21 @@ private fun PlayBookGamesTabContent(
                     modifier = Modifier
                         .weight(1.1f)
                         .clip(cardShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xFF1D2430), Color(0xFF0E1218))))
+                        .background(Brush.verticalGradient(listOf(Color(0xCC1D2430), Color(0xE00E1218))))
                         .border(1.dp, PlayBookColors.BevelHighlight.copy(alpha = 0.45f), cardShape)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Brush.verticalGradient(listOf(Color(0xFF00A8E8), Color(0xFF005A8D)))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                        }
+                        PlayBookNativeIcon(iconId = PlayBookNativeIconId.BLACKBERRY_WORLD, size = 46.dp)
                         Column {
                             Text("BLACKBERRY WORLD", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = PlayBookColors.PlayBookCyan)
-                            Text("Juegos en Tablet", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Juegos y Aplicaciones en Tablet", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PlayBookBevelButton("Navegador Web", { onLaunchApp(PlayBookAppId.BROWSER) }, Modifier.weight(1f).height(34.dp), accent = true)
-                        PlayBookBevelButton("Multimedia", { onLaunchApp(PlayBookAppId.MEDIA) }, Modifier.weight(1f).height(34.dp), accent = false)
+                        PlayBookBevelButton("BlackBerry World", { onLaunchNative(PlayBookNativeIconId.BLACKBERRY_WORLD) }, Modifier.weight(1f).height(34.dp), accent = true)
+                        PlayBookBevelButton("Multimedia", { onLaunchNative(PlayBookNativeIconId.VIDEOS) }, Modifier.weight(1f).height(34.dp), accent = false)
                     }
                 }
                 PlayBookMiniNumberPuzzleCard(modifier = Modifier.weight(0.9f))
@@ -1369,7 +1886,7 @@ private fun PlayBookMiniNumberPuzzleCard(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .clip(cardShape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A202B), Color(0xFF11151D))))
+            .background(Brush.verticalGradient(listOf(Color(0xCC1A202B), Color(0xE011151D))))
             .border(1.dp, if (isSolved) PlayBookColors.PlayBookCyan else PlayBookColors.BevelHighlight.copy(alpha = 0.4f), cardShape)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
